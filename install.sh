@@ -19,16 +19,6 @@ if [ -n "${BASH_SOURCE[0]:-}" ]; then
     fi
 fi
 
-if ! command -v uv >/dev/null 2>&1; then
-    echo "==> Installing uv"
-    curl -LsSf https://astral.sh/uv/install.sh | sh
-    export PATH="$HOME/.local/bin:$PATH"
-    if ! command -v uv >/dev/null 2>&1; then
-        echo "error: uv was installed but is not on PATH; add ~/.local/bin to PATH and rerun" >&2
-        exit 1
-    fi
-fi
-
 PYTHON=""
 for candidate in python3 python; do
     if command -v "$candidate" >/dev/null 2>&1; then
@@ -36,6 +26,51 @@ for candidate in python3 python; do
         break
     fi
 done
+
+bootstrap_uv() {
+    # No tar needed: fetch the uv release archive with curl and unpack just the binary in Python.
+    "$PYTHON" - "$BIN_DIR" <<'PY'
+import io, os, platform, shutil, subprocess, sys, tarfile
+
+bin_dir = sys.argv[1]
+machine = platform.machine().lower()
+arch = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(machine)
+if not arch:
+    sys.exit(f"error: unsupported architecture for uv bootstrap: {machine}")
+url = f"https://github.com/astral-sh/uv/releases/latest/download/uv-{arch}-unknown-linux-gnu.tar.gz"
+try:
+    data = subprocess.run(["curl", "-fsSL", url], check=True, stdout=subprocess.PIPE).stdout
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        member = next(m for m in archive.getmembers() if m.isfile() and os.path.basename(m.name) == "uv")
+        with archive.extractfile(member) as src:
+            os.makedirs(bin_dir, exist_ok=True)
+            tmp = os.path.join(bin_dir, ".uv.tmp")
+            with open(tmp, "wb") as out:
+                shutil.copyfileobj(src, out)
+            os.chmod(tmp, 0o755)
+            os.replace(tmp, os.path.join(bin_dir, "uv"))
+except Exception as exc:
+    sys.exit(f"error: could not install uv: {exc}")
+PY
+}
+
+if ! command -v uv >/dev/null 2>&1; then
+    echo "==> Installing uv"
+    if [ -n "$PYTHON" ] && bootstrap_uv; then
+        export PATH="$BIN_DIR:$PATH"
+    elif command -v tar >/dev/null 2>&1; then
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+        export PATH="$BIN_DIR:$PATH"
+    else
+        echo "error: uv is not installed and neither python3 nor tar is available to bootstrap it; install python3 or tar and rerun" >&2
+        exit 1
+    fi
+    if ! command -v uv >/dev/null 2>&1; then
+        echo "error: uv was installed but is not on PATH; add $BIN_DIR to PATH and rerun" >&2
+        exit 1
+    fi
+fi
+
 if [ -z "$PYTHON" ]; then
     echo "==> No python3 on PATH, using uv's Python for setup"
     PYTHON="uv run --no-project --quiet python"
@@ -46,9 +81,9 @@ if [ -n "$SCRIPT_DIR" ]; then
     echo "==> Installing from clone at $INSTALL_DIR"
 else
     echo "==> Downloading performance-agent into $INSTALL_DIR"
-    # No tar dependency: download and extract the GitHub tarball with Python.
+    # No tar dependency: download with curl and extract the GitHub tarball with Python.
     $PYTHON - "$REPO_URL" "$INSTALL_DIR" <<'PY'
-import io, os, shutil, sys, tarfile, tempfile, urllib.request
+import io, os, shutil, subprocess, sys, tarfile, tempfile
 
 repo, install_dir = sys.argv[1].rstrip("/"), os.path.abspath(os.path.expanduser(sys.argv[2]))
 if repo.endswith(".git"):
@@ -57,8 +92,7 @@ url = repo + "/archive/refs/heads/main.tar.gz"
 
 with tempfile.TemporaryDirectory() as tmp:
     try:
-        with urllib.request.urlopen(url, timeout=120) as resp:
-            data = resp.read()
+        data = subprocess.run(["curl", "-fsSL", url], check=True, stdout=subprocess.PIPE).stdout
     except Exception as exc:
         sys.exit(f"error: could not download {url}: {exc}")
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
