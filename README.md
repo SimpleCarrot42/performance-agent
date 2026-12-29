@@ -21,8 +21,6 @@ When run in a terminal it configures the model interactively:
 2. enter the API key (stored only in `~/.local/share/performance-agent/.env`, mode `600`),
 3. it scans `<LLM_BASE_URL>/models` and shows the available models — pick one by number or type a model name (if the scan fails, type the model id directly).
 
-OpenCode's free models only work inside the OpenCode app, not through its API; there the installer only lists paid models. For a free API-backed model pick OpenRouter (default `openrouter/free`, needs a free OpenRouter API key) or local Ollama.
-
 Without a terminal, or when you choose to keep an existing `.env`, it writes the default local Ollama config. Re-running the same command updates the agent: `.env` and `context.md` are kept; other files (including `rulebook.json` and the prompt files) are reset to the repo versions.
 
 For local Ollama, start it and pull the chosen model:
