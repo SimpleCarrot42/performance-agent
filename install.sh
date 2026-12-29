@@ -192,9 +192,9 @@ def ask_secret(prompt):
 PROVIDERS = {
     "1": ("Ollama (local)", "http://localhost:11434/v1", "qwen3:0.6b", "none"),
     "2": ("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", ""),
-    "3": ("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini", ""),
+    "3": ("OpenRouter", "https://openrouter.ai/api/v1", "openrouter/free", ""),
     "4": ("Groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", ""),
-    "5": ("OpenCode", "https://opencode.ai/inference/openai/v1", "big-pickle", ""),
+    "5": ("OpenCode", "https://opencode.ai/inference/openai/v1", "claude-haiku-5-5", ""),
     "6": ("Custom OpenAI-compatible API", "", "", ""),
 }
 
@@ -203,9 +203,9 @@ out(f"==> Configure the LLM provider (stored in {install_dir}/.env)")
 out("""Select your LLM provider:
   1) Ollama (local)      http://localhost:11434/v1   (no API key needed)
   2) OpenAI              https://api.openai.com/v1
-  3) OpenRouter          https://openrouter.ai/api/v1
+  3) OpenRouter          https://openrouter.ai/api/v1   (free: openrouter/free)
   4) Groq                https://api.groq.com/openai/v1
-  5) OpenCode            https://opencode.ai/inference/openai/v1
+  5) OpenCode            https://opencode.ai/inference/openai/v1   (paid API; free models OpenCode-only)
   6) Custom OpenAI-compatible API
 """)
 choice = ask("Provider [1-6, default 1]: ").strip() or "1"
@@ -228,11 +228,15 @@ try:
     context = ssl.create_default_context(cafile=certifi.where())
     with urllib.request.urlopen(req, timeout=10, context=context) as resp:
         data = json.load(resp)
-    models = [
-        m["id"]
-        for m in data.get("data", [])
-        if isinstance(m, dict) and isinstance(m.get("id"), str) and m.get("type", "chat") == "chat"
-    ]
+    models = []
+    for m in data.get("data", []):
+        if not isinstance(m, dict) or not isinstance(m.get("id"), str) or m.get("type", "chat") != "chat":
+            continue
+        # OpenCode's free models only work inside the OpenCode app, not through its API.
+        price = (((m.get("cost") or {}).get("text") or {}).get("input") or {}).get("price")
+        if "opencode.ai" in base_url and price == 0:
+            continue
+        models.append(m["id"])
     if not models:
         out(f"Could not fetch the model list from {models_url} (empty response).")
 except Exception as exc:
