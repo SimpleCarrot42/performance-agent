@@ -13,17 +13,17 @@ An LLM agent that finds out why a Linux machine is slow and fixes it through an 
 curl -fsSL https://raw.githubusercontent.com/SimpleCarrot42/performance-agent/main/install.sh | bash
 ```
 
-The script:
+The script installs [uv](https://docs.astral.sh/uv/) if it is missing, downloads the agent into `~/.local/share/performance-agent`, runs `uv sync`, writes `~/.local/share/performance-agent/.env` and links `perf-agent` into `~/.local/bin` (keep that directory on your `PATH`).
 
-- installs [uv](https://docs.astral.sh/uv/) if it is missing,
-- downloads the agent into `~/.local/share/performance-agent`,
-- runs `uv sync` (Python dependencies in `.venv`),
-- creates `~/.local/share/performance-agent/.env` from `.env.example`,
-- links `perf-agent` into `~/.local/bin` (make sure that directory is on your `PATH`).
+When run in a terminal it configures the model interactively:
 
-Re-running the same command updates the agent. `.env` and `context.md` are kept; other files (including `rulebook.json` and the prompt files) are reset to the repo versions.
+1. choose your provider — Ollama (local), OpenAI, OpenRouter, Groq or a custom OpenAI-compatible URL,
+2. enter the API key (stored only in `~/.local/share/performance-agent/.env`, mode `600`),
+3. it scans `<LLM_BASE_URL>/models` and shows the available models — pick one by number or type a model name (if the scan fails, type the model id directly).
 
-Then start [Ollama](https://ollama.com/) and pull the default model, or edit `.env` to use any OpenAI-compatible API:
+Without a terminal, or when you choose to keep an existing `.env`, it writes the default local Ollama config. Re-running the same command updates the agent: `.env` and `context.md` are kept; other files (including `rulebook.json` and the prompt files) are reset to the repo versions.
+
+For local Ollama, start it and pull the chosen model:
 
 ```sh
 ollama pull qwen3:0.6b
