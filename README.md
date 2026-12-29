@@ -7,45 +7,31 @@ An LLM agent that finds out why a Linux machine is slow and fixes it through an 
 ![LLM](https://img.shields.io/badge/LLM-OpenAI--compatible-202020?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-202020?style=flat-square)
 
-## Features
+## Install
 
-- **System snapshot as JSON** — CPU, memory, swap, disks, disk/network I/O, busiest processes, critical journal logs, kernel errors and crash reports.
-- **MCP tool server over stdio** — `signal_process`, `set_process_priority`, `manage_service`, `cronjob`, `tune_memory`, `rollback`, `performance_check`.
-- **Rollback for every change** — mutating tools return an `action_id` and record the prior state; `rollback(action_id)` restores it.
-- **Protection rulebook** — `rulebook.json` blocks signals, priority changes and service/timer changes for systemd, ssh, firewalls, honeypots, IDS/audit, network/DNS and the LLM backend. Fails closed.
-- **Watch mode** — polls every 30 s and runs the agent when CPU, load, RAM, swap or disk is critical, or a new OOM / kernel fault / crash appears.
-- **Persistent context** — each run records its request and outcome in `context.md`, which is fed back into the next prompt.
-- **Local by default** — any OpenAI-compatible API works; the default is Ollama at `http://localhost:11434/v1` with `qwen3:0.6b`.
-
-## How it works
-
-```
-Start -> API verification -> collect performance / processes / logs (JSON)
-      -> MCP server startup -> prompt composer -> LLM (max 3 tool rounds)
-      -> tool calls via MCP <-> tool responses -> context file -> End
+```sh
+curl -fsSL https://raw.githubusercontent.com/SimpleCarrot42/performance-agent/main/install.sh | bash
 ```
 
-The prompt composer (`perf_agent/agent.py`) builds the prompt from `system_prompt.md`, `context.md`, the JSON snapshot and the MCP tool listing. The LLM can call tools for up to 3 rounds (tool results go back into the conversation); after that it is asked once for a final answer without tools. Each run appends a short record to `context.md` (newest 10 kept).
+The script:
 
+- installs [uv](https://docs.astral.sh/uv/) if it is missing,
+- downloads the agent into `~/.local/share/performance-agent`,
+- runs `uv sync` (Python dependencies in `.venv`),
+- creates `~/.local/share/performance-agent/.env` from `.env.example`,
+- links `perf-agent` into `~/.local/bin` (make sure that directory is on your `PATH`).
+
+Re-running the same command updates the agent. `.env` and `context.md` are kept; other files (including `rulebook.json` and the prompt files) are reset to the repo versions.
+
+Then start [Ollama](https://ollama.com/) and pull the default model, or edit `.env` to use any OpenAI-compatible API:
+
+```sh
+ollama pull qwen3:0.6b
+perf-agent "Why is the system slow? Check memory tuning too."
 ```
-perf_agent/collect.py     performance / process / log collectors
-perf_agent/actions.py     system actions, undo log, protection rulebook checks
-perf_agent/mcp_server.py  MCP server exposing the tools over stdio
-perf_agent/llm.py         OpenAI-compatible chat client + API verification + .env
-perf_agent/agent.py       verify -> collect -> MCP -> compose -> LLM loop -> context
-perf_agent/watch.py       polling, thresholds, automatic trigger + cooldown
-system_prompt.md          system prompt
-context.md                persistent context (appended each run)
-rulebook.json             protected processes and units
-```
 
-## Requirements
-
-- Linux with systemd (`systemctl`, `journalctl`, `coredumpctl`; missing tools just yield empty or error entries in the snapshot)
-- Python 3.11+ and [uv](https://docs.astral.sh/uv/)
-- Local [Ollama](https://ollama.com/) or any OpenAI-compatible chat API
-
-## Installation
+<details>
+<summary>Install from a clone instead (development)</summary>
 
 ```sh
 git clone https://github.com/SimpleCarrot42/performance-agent.git
@@ -53,42 +39,60 @@ cd performance-agent
 ./install.sh
 ```
 
-`install.sh` runs `uv sync`, creates `.env` from `.env.example` if it is missing, and links `perf-agent` into `~/.local/bin`.
+`./install.sh` runs `uv sync` in the clone, creates `.env` if missing and links `~/.local/bin/perf-agent` to the clone's `.venv/bin/perf-agent`.
 
-For the default local setup, start Ollama and pull the model:
-
-```sh
-ollama pull qwen3:0.6b
-```
-
-## Configuration
-
-Settings live in `.env` (see `.env.example`). Variables already set in the environment take precedence over the file.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `LLM_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible API base URL |
-| `LLM_MODEL` | `qwen3:0.6b` | Model name |
-| `LLM_API_KEY` | empty | Bearer token for remote APIs |
-| `LLM_REASONING_EFFORT` | `none` | `none` disables qwen3 thinking on Ollama (faster on CPU); `low`/`medium`/`high` or empty to omit the field |
-| `LLM_TIMEOUT` | `180` | Chat request timeout in seconds |
-| `PERF_AGENT_STATE` | `~/.local/state/performance-agent/actions.json` | Undo log used by `rollback` |
-| `PERF_AGENT_RULEBOOK` | `./rulebook.json` | Protection rulebook |
+</details>
 
 ## Usage
 
 ```sh
-perf-agent "Why is the system slow? Check memory tuning too."
-perf-agent                                        # asks for a request (default check when not a terminal)
+perf-agent "Why is the system slow?"              # one-shot request
+perf-agent                                        # asks for a request (default check if not a terminal)
 perf-agent --watch                                # poll every 30 s, 15 min cooldown
 perf-agent --watch --interval 10 --cooldown 600
 ```
 
-API verification happens first (`GET /models`); if it fails, the CLI prints the reason and asks to retry. The default `qwen3:0.6b` runs on CPU, so a one-shot run takes a minute or two — point `.env` at a stronger model or remote API for real use.
+The agent verifies the API (`GET /models`) first; if that fails it prints the reason and asks to retry. The default `qwen3:0.6b` runs on CPU, so a one-shot run takes a minute or two — point `.env` at a stronger model or remote API for real use.
+
+## What it does
+
+- **One-shot flow** — API verification → collect performance data (CPU, memory, swap, disks, disk/network I/O, busiest processes, critical journal logs, kernel errors, crash reports) as JSON → MCP server startup → prompt composer (system prompt + context file + JSON snapshot + MCP tool listing) → LLM for up to 3 tool rounds → context file update → final answer.
+- **MCP tool server over stdio** — the LLM inspects and changes the system only through these tools:
+
+| Tool | What it does | Rollback |
+|---|---|---|
+| `signal_process(pid, sig)` | Sends a POSIX signal (TERM, KILL, STOP, CONT, HUP, ...) | SIGSTOP <-> SIGCONT; other signals irreversible |
+| `set_process_priority(pid, nice, io_class)` | Sets nice (-20..19) and optional IO class (`none`, `realtime[:n]`, `best-effort[:n]`, `idle`) | restores previous nice + IO class |
+| `manage_service(action, target)` | systemd service `start` / `stop` / `restart` / `status`; tries system scope, falls back to `--user` | restores previous active state |
+| `cronjob(job_id, action)` | systemd timer `list` / `status` / `start` / `stop` / `suspend` (classic crontab is not managed) | restores previous active state |
+| `tune_memory(action)` | `status`, `swappiness=<0-100>`, `drop_caches` (writes need root) | restores previous swappiness; `drop_caches` is irreversible |
+| `rollback(action_id)` | Undoes a recorded mutating action | — |
+| `performance_check()` | Runs the same check as at startup and returns JSON | — |
+
+- **Rollback for every change** — mutating tools return an `action_id` and record the prior state in `~/.local/state/performance-agent/actions.json`; `rollback(action_id)` restores it. The MCP server also refuses to signal PID 1, its own process and its parent (the agent).
+- **Persistent context** — each run appends its request and outcome to `context.md` (newest 10 kept), which goes into the next prompt.
+- **Protection rulebook** — `rulebook.json` lists what the agent must never take down.
+
+### Protection rulebook
+
+Rules are case-insensitive glob `patterns` with a `reason`, matched against process name, exe path, cmdline arguments, or systemd unit names (with or without suffix):
+
+| Rule group | Examples | Reason |
+|---|---|---|
+| init / systemd / session units | `systemd`, `systemd-*`, `init`, `user@*`, `*.slice`, `*.target`, `*.scope` | init, systemd and session-wide units |
+| message bus | `dbus*` | system/session bus |
+| remote access | `ssh`, `sshd`, `sshd-*`, `dropbear*` | do not lock the user out |
+| firewall | `ufw`, `nft`, `nftables*`, `iptables*`, `*firewall*` | firewall |
+| honeypots | `*honeypot*`, `*cowrie*`, `*dionaea*`, `*glutton*`, `*kippo*` | honeypot |
+| IDS / IPS / audit | `snort*`, `suricata*`, `zeek*`, `fail2ban*`, `auditd` | IDS / IPS / audit |
+| network / DNS | `NetworkManager`, `wpa_supplicant`, `dhcpcd*`, `unbound`, `dnsmasq` | network / DNS |
+| LLM backend | `ollama*`, `llama-server*` | the agent's own model server |
+
+Enforced in the MCP server, not by prompt: `signal_process` refuses every signal to a protected process, `set_process_priority` refuses priority changes on it, `manage_service` refuses `start`/`stop`/`restart` of protected units (`status` still works) and `cronjob` refuses `start`/`stop`/`suspend` (`status`/`list` still work). Refusals name the matched rule and reason. The rulebook fails closed: if it is missing, malformed or empty, those tools return an error instead of running unprotected. Edit `rulebook.json` in the install directory (or point `PERF_AGENT_RULEBOOK` elsewhere) to add your own — e.g. a honeypot named `my-trap`. `rollback` is not blocked because it only undoes an already-recorded action.
 
 ### Watch mode
 
-`perf-agent --watch` polls `collect_all()` and runs the normal flow as soon as something is critical, then stays quiet for `--cooldown` seconds. The first poll only seeds the log/crash baseline, so old OOM kills and crashes do not trigger. Thresholds are constants at the top of `perf_agent/watch.py`:
+`perf-agent --watch` polls the system every `--interval` seconds and runs the normal flow as soon as something is critical, then stays quiet for `--cooldown` seconds. The first poll only seeds the log/crash baseline, so old OOM kills and crashes do not trigger. Thresholds are constants at the top of `perf_agent/watch.py`:
 
 | Trigger | Threshold |
 |---|---|
@@ -102,36 +106,34 @@ API verification happens first (`GET /models`); if it fails, the CLI prints the 
 
 The agent acts autonomously on the alert with the same tools and rulebook; each answer prints under `=== agent answer (...) ===`.
 
-### MCP tools
+## Configuration
 
-| Tool | What it does | Rollback |
+Settings live in `.env` inside the install directory (`~/.local/share/performance-agent/.env` for the one-liner); `.env.example` lists them. Variables already set in the environment take precedence over the file.
+
+| Variable | Default | Meaning |
 |---|---|---|
-| `signal_process(pid, sig)` | Sends a POSIX signal (TERM, KILL, STOP, CONT, HUP, ...) | SIGSTOP <-> SIGCONT; other signals irreversible |
-| `set_process_priority(pid, nice, io_class)` | Sets nice (-20..19) and optional IO class (`none`, `realtime[:n]`, `best-effort[:n]`, `idle`) | restores previous nice + IO class |
-| `manage_service(action, target)` | systemd service `start` / `stop` / `restart` / `status`; tries system scope, falls back to `--user` | restores previous active state |
-| `cronjob(job_id, action)` | systemd timer `list` / `status` / `start` / `stop` / `suspend` | restores previous active state |
-| `tune_memory(action)` | `status`, `swappiness=<0-100>`, `drop_caches` (writes need root) | restores previous swappiness; `drop_caches` is irreversible |
-| `rollback(action_id)` | Undoes a recorded mutating action | — |
-| `performance_check()` | Runs the same check as at startup and returns JSON | — |
+| `LLM_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible API base URL |
+| `LLM_MODEL` | `qwen3:0.6b` | Model name |
+| `LLM_API_KEY` | empty | Bearer token for remote APIs |
+| `LLM_REASONING_EFFORT` | `none` | `none` disables qwen3 thinking on Ollama (faster on CPU); `low`/`medium`/`high` or empty to omit the field |
+| `LLM_TIMEOUT` | `180` | Chat request timeout in seconds |
+| `PERF_AGENT_STATE` | `~/.local/state/performance-agent/actions.json` | Undo log used by `rollback` |
+| `PERF_AGENT_RULEBOOK` | `<install dir>/rulebook.json` | Protection rulebook |
 
-`cronjob` manages systemd timer units (`<name>.timer`); classic crontab is not managed. The MCP server also refuses to signal PID 1, its own process and its parent (the agent).
+## Project layout
 
-### Protection rulebook
-
-`rulebook.json` lists what the agent must never take down. Rules are case-insensitive glob `patterns` with a `reason`, matched against process name, exe path, cmdline arguments, or systemd unit names (with or without suffix):
-
-| Rule group | Examples | Reason |
-|---|---|---|
-| init / systemd / session units | `systemd`, `systemd-*`, `init`, `user@*`, `*.slice`, `*.target`, `*.scope` | init, systemd and session-wide units |
-| message bus | `dbus*` | system/session bus |
-| remote access | `ssh`, `sshd`, `sshd-*`, `dropbear*` | do not lock the user out |
-| firewall | `ufw`, `nft`, `nftables*`, `iptables*`, `*firewall*` | firewall |
-| honeypots | `*honeypot*`, `*cowrie*`, `*dionaea*`, `*glutton*`, `*kippo*` | honeypot |
-| IDS / IPS / audit | `snort*`, `suricata*`, `zeek*`, `fail2ban*`, `auditd` | IDS / IPS / audit |
-| network / DNS | `NetworkManager`, `wpa_supplicant`, `dhcpcd*`, `unbound`, `dnsmasq` | network / DNS |
-| LLM backend | `ollama*`, `llama-server*` | the agent's own model server |
-
-Enforced in the MCP server, not by prompt: `signal_process` refuses every signal to a protected process, `set_process_priority` refuses priority changes on it, `manage_service` refuses `start`/`stop`/`restart` of protected units (`status` still works) and `cronjob` refuses `start`/`stop`/`suspend` (`status`/`list` still work). Refusals name the matched rule and reason. The rulebook fails closed: if it is missing, malformed or empty, those tools return an error instead of running unprotected. Edit `rulebook.json` (or point `PERF_AGENT_RULEBOOK` elsewhere) to add your own — e.g. a honeypot named `my-trap`. `rollback` is not blocked because it only undoes an already-recorded action.
+```
+perf_agent/collect.py     performance / process / log collectors
+perf_agent/actions.py     system actions, undo log, protection rulebook checks
+perf_agent/mcp_server.py  MCP server exposing the tools over stdio
+perf_agent/llm.py         OpenAI-compatible chat client, API verification, .env loader
+perf_agent/agent.py       verify -> collect -> MCP -> compose -> LLM loop -> context
+perf_agent/watch.py       polling, thresholds, automatic trigger + cooldown
+system_prompt.md          system prompt
+context.md                persistent context (appended each run)
+rulebook.json             protected processes and units
+install.sh                bash installer (one-liner or from clone)
+```
 
 ## Tests
 
@@ -145,6 +147,7 @@ uv run python -m unittest discover -s tests -v
 - The default `qwen3:0.6b` is small and can repeat a tool call across rounds (capped at 3) — use a stronger model for real troubleshooting.
 - Some actions are irreversible by nature (`SIGKILL`, `drop_caches`) and the tool response says so.
 - Watch mode runs in the foreground; keep it alive with tmux or your own systemd user unit.
+- Reinstalling via the one-liner resets app files including `rulebook.json`; back up custom edits.
 
 ## License
 
