@@ -17,7 +17,7 @@ The script installs [uv](https://docs.astral.sh/uv/) if it is missing, downloads
 
 When run in a terminal it configures the model interactively:
 
-1. choose your provider — Ollama (local), OpenAI, OpenRouter, Groq or a custom OpenAI-compatible URL,
+1. choose your provider — Ollama (local), OpenAI, OpenRouter, Groq, OpenCode or a custom OpenAI-compatible URL,
 2. enter the API key (stored only in `~/.local/share/performance-agent/.env`, mode `600`),
 3. it scans `<LLM_BASE_URL>/models` and shows the available models — pick one by number or type a model name (if the scan fails, type the model id directly).
 

@@ -145,7 +145,7 @@ PY
 
 configure() {
     "$VENV_PY" - "$INSTALL_DIR" <<'PY'
-import json, os, re, sys, termios, urllib.request
+import certifi, json, os, re, ssl, sys, termios, urllib.request
 
 install_dir = sys.argv[1]
 tty_out = open("/dev/tty", "w")
@@ -194,7 +194,8 @@ PROVIDERS = {
     "2": ("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", ""),
     "3": ("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini", ""),
     "4": ("Groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", ""),
-    "5": ("Custom OpenAI-compatible API", "", "", ""),
+    "5": ("OpenCode", "https://opencode.ai/inference/openai/v1", "big-pickle", ""),
+    "6": ("Custom OpenAI-compatible API", "", "", ""),
 }
 
 out()
@@ -204,13 +205,14 @@ out("""Select your LLM provider:
   2) OpenAI              https://api.openai.com/v1
   3) OpenRouter          https://openrouter.ai/api/v1
   4) Groq                https://api.groq.com/openai/v1
-  5) Custom OpenAI-compatible API
+  5) OpenCode            https://opencode.ai/inference/openai/v1
+  6) Custom OpenAI-compatible API
 """)
-choice = ask("Provider [1-5, default 1]: ").strip() or "1"
+choice = ask("Provider [1-6, default 1]: ").strip() or "1"
 if choice not in PROVIDERS:
     sys.exit(f"error: invalid provider choice {choice!r}")
 _, base_url, default_model, effort = PROVIDERS[choice]
-if choice == "5":
+if choice == "6":
     base_url = ask("API base URL (e.g. https://host/v1): ").strip()
     if not base_url:
         sys.exit("error: base URL is required")
@@ -220,12 +222,17 @@ api_key = ask_secret("API key (leave empty if none): ").strip()
 models = []
 models_url = base_url.rstrip("/") + "/models"
 try:
-    req = urllib.request.Request(models_url, headers={"Accept": "application/json"})
+    req = urllib.request.Request(models_url, headers={"Accept": "application/json", "User-Agent": "perf-agent-installer"})
     if api_key:
         req.add_header("Authorization", f"Bearer {api_key}")
-    with urllib.request.urlopen(req, timeout=10) as resp:
+    context = ssl.create_default_context(cafile=certifi.where())
+    with urllib.request.urlopen(req, timeout=10, context=context) as resp:
         data = json.load(resp)
-    models = [m["id"] for m in data.get("data", []) if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    models = [
+        m["id"]
+        for m in data.get("data", [])
+        if isinstance(m, dict) and isinstance(m.get("id"), str) and m.get("type", "chat") == "chat"
+    ]
     if not models:
         out(f"Could not fetch the model list from {models_url} (empty response).")
 except Exception as exc:
