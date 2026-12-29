@@ -1,0 +1,36 @@
+{
+  "protected_processes": [
+    {
+      "patterns": ["systemd", "systemd-*", "init", "user@*", "user-*", "*.target", "*.slice", "*.scope"],
+      "reason": "init, systemd and session-wide units"
+    },
+    {
+      "patterns": ["dbus*"],
+      "reason": "system/session message bus"
+    },
+    {
+      "patterns": ["ssh", "sshd", "sshd-*", "dropbear*"],
+      "reason": "remote access (do not lock the user out)"
+    },
+    {
+      "patterns": ["ufw", "nft", "nftables*", "iptables*", "ip6tables*", "ebtables*", "arptables*", "*firewall*", "ferm", "shorewall*"],
+      "reason": "firewall"
+    },
+    {
+      "patterns": ["*honeypot*", "*cowrie*", "*dionaea*", "*glutton*", "*kippo*", "*heralding*", "*conpot*", "*opencanary*", "*elasticpot*", "*endlessh*", "*snare*"],
+      "reason": "honeypot"
+    },
+    {
+      "patterns": ["snort*", "suricata*", "zeek*", "fail2ban*", "auditd", "ossec*", "wazuh*"],
+      "reason": "IDS / IPS / audit"
+    },
+    {
+      "patterns": ["NetworkManager", "wpa_supplicant", "dhcpcd*", "dhclient*", "unbound", "dnsmasq", "named", "tailscaled", "wg-quick*", "openvpn*"],
+      "reason": "network / DNS"
+    },
+    {
+      "patterns": ["ollama*", "llama-server*", "llama_server*"],
+      "reason": "the agent's LLM backend"
+    }
+  ]
+}
