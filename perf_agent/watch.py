@@ -7,7 +7,7 @@ import sys
 import time
 
 from perf_agent import collect
-from perf_agent.agent import CONTEXT_FILE, SYSTEM_PROMPT_FILE, converse
+from perf_agent.agent import CONTEXT_FILE, SYSTEM_PROMPT_FILE, converse, error_detail
 from perf_agent.llm import LLMClient
 
 # Trigger thresholds (tune here).
@@ -144,7 +144,7 @@ def watch(
                             )
                         )
                     except Exception as exc:
-                        print(f"[watch] agent run failed: {exc}", file=sys.stderr, flush=True)
+                        print(f"[watch] agent run failed: {error_detail(exc)}", file=sys.stderr, flush=True)
                     else:
                         print(f"\n=== agent answer ({stamp}) ===\n{answer}\n", flush=True)
                         next_run = time.monotonic() + cooldown

@@ -79,6 +79,13 @@ def _tool_text(result) -> str:
     return text or "(empty result)"
 
 
+def error_detail(exc: BaseException) -> str:
+    """Flatten MCP/anyio ExceptionGroups so the real failure is shown."""
+    if isinstance(exc, BaseExceptionGroup):
+        return "; ".join(error_detail(inner) for inner in exc.exceptions)
+    return str(exc) or type(exc).__name__
+
+
 def _parse_arguments(call: dict) -> dict | str:
     """Return parsed arguments, or an error string to hand back to the model."""
     raw = (call.get("function") or {}).get("arguments", "{}")
@@ -213,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         answer = asyncio.run(converse(request, llm, data))
     except Exception as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print(f"error: {error_detail(exc)}", file=sys.stderr)
         return 1
     print(answer)
     return 0

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 import os
 import shutil
@@ -11,13 +12,14 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from contextlib import redirect_stderr
 from unittest import mock
 
 import psutil
 from mcp import Client
 
 from perf_agent import actions, collect
-from perf_agent.agent import compose_messages, converse, record_context
+from perf_agent.agent import compose_messages, converse, error_detail, record_context
 from perf_agent.mcp_server import mcp
 from perf_agent.watch import compose_alert, critical_findings, resource_findings, watch
 
@@ -653,6 +655,25 @@ class WatchLoopTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(fake.calls, [])
         self.assertNotIn("Recovered", self.context.read_text())
+
+    def test_watch_unwraps_taskgroup_error(self):
+        nested = ExceptionGroup(
+            "unhandled errors in a TaskGroup",
+            [ExceptionGroup("unhandled errors in a TaskGroup", [RuntimeError("HTTP 429: free usage limit")])],
+        )
+        self.assertEqual(error_detail(nested), "HTTP 429: free usage limit")
+
+        def fail(coro):
+            coro.close()
+            raise nested
+
+        with mock.patch("perf_agent.watch.collect.collect_all", return_value=self.data), mock.patch(
+            "perf_agent.watch.time.sleep"
+        ), mock.patch("perf_agent.watch.asyncio.run", side_effect=fail), redirect_stderr(io.StringIO()) as err:
+            rc = watch(FakeLLM([]), interval=1, cooldown=600, context_path=self.context, max_polls=1)
+        self.assertEqual(rc, 0)
+        self.assertIn("[watch] agent run failed: HTTP 429: free usage limit", err.getvalue())
+        self.assertNotIn("TaskGroup", err.getvalue())
 
 
 if __name__ == "__main__":
